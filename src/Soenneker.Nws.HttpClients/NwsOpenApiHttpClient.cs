@@ -16,9 +16,14 @@ public sealed class NwsOpenApiHttpClient : INwsOpenApiHttpClient
 {
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
-    private readonly string _clientId = $"{nameof(NwsOpenApiHttpClient)}:{Guid.NewGuid():N}";
+    private const string _cacheKeyPrefix = nameof(NwsOpenApiHttpClient) + ":";
+    private readonly string _clientId = string.Create(_cacheKeyPrefix.Length + 32, Guid.NewGuid(), static (buffer, id) =>
+    {
+        _cacheKeyPrefix.AsSpan().CopyTo(buffer);
+        id.TryFormat(buffer[_cacheKeyPrefix.Length..], out _, "N");
+    });
 
-    private const string _prodBaseUrl = "https://api.weather.gov";
+    private static readonly Uri _prodBaseAddress = new("https://api.weather.gov");
 
     public NwsOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration config)
     {
@@ -28,13 +33,14 @@ public sealed class NwsOpenApiHttpClient : INwsOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(_clientId, (config: _config, baseUrl: _config["Nws:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_clientId, _config, static config =>
         {
-            var userAgent = state.config.GetStringStrict("Nws:UserAgent");
+            string? baseUrl = config["Nws:ClientBaseUrl"];
+            var userAgent = config.GetStringStrict("Nws:UserAgent");
 
             return new HttpClientOptions
             {
-                BaseAddress = new Uri(state.baseUrl),
+                BaseAddress = baseUrl is null ? _prodBaseAddress : new Uri(baseUrl),
                 DefaultRequestHeaders = new Dictionary<string, string>
                 {
                     { "User-Agent", userAgent }
